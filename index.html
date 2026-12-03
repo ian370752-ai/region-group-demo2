@@ -680,7 +680,7 @@
       </div>
     </div>
     <div class="drawer-footer">
-      <span class="footer-hint">可勾选药店后仅导出选中数据；支持按药店ID精准查询、药店名称模糊查询和药店类型筛选</span>
+      <span class="footer-hint">总共 <b id="viewFooterTotal">0</b> 条数据；可勾选药店后仅导出选中数据；支持按药店ID精准查询、药店名称模糊查询和药店类型筛选</span>
       <div class="footer-actions"><button class="btn" id="viewCloseFooterBtn">关闭</button></div>
     </div>
   </div>
@@ -709,12 +709,12 @@
           <button class="btn" id="editUploadBtn">选择上传</button>
           <span class="file-name" id="editFileName"></span>
         </div>
-        <div class="edit-hint">上传后将会覆盖历史全部数据，每次不超过 10000 条；模板请 <a href="javascript:void(0)" id="editTemplateLink" class="link-download">这里下载</a></div>
+        <div class="edit-hint"><b>保存时先清空该组别原有全部客户名单，再用本次上传的新名单覆盖导入</b>；每次不超过 10000 条，模板请 <a href="javascript:void(0)" id="editTemplateLink" class="link-download">这里下载</a></div>
       </div>
     </div>
   </div>
   <div class="drawer-footer">
-    <span class="footer-hint">组别名称与导入文件将一并保存</span>
+    <span class="footer-hint">保存将清空原名单并写入新名单，组别名称同步更新</span>
     <div class="footer-actions">
       <button class="btn" id="editCancelBtn">取消</button>
       <button class="btn btn-primary" id="editSaveBtn">保存修改</button>
@@ -2029,6 +2029,8 @@
   var viewPageSize = 10;
   var viewSelected = new Set();
   var editGroupId = null;
+  var editParsedRows = null;
+  var editUploaded = false;
 
   function nowText() {
     var d = new Date();
@@ -2184,6 +2186,143 @@
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
+  /* ---------------- 名单文件解析（CSV / XLSX） ---------------- */
+  var PHARMACY_TYPES = ['零售单体', '第三终端', '民营医院', '连锁总部(批零一体)', '连锁加盟', '连锁总部(纯连锁)', '商业公司'];
+  function bytesToText(bytes) {
+    try { return new TextDecoder('utf-8').decode(bytes); }
+    catch (e) {
+      var out = '', chunk = [];
+      for (var i = 0; i < bytes.length; i++) {
+        chunk.push(bytes[i]);
+        if (chunk.length >= 8192) { out += String.fromCharCode.apply(null, chunk); chunk = []; }
+      }
+      out += String.fromCharCode.apply(null, chunk);
+      try { return decodeURIComponent(escape(out)); } catch (e2) { return out; }
+    }
+  }
+  function xmlUnescape(v) {
+    return String(v == null ? '' : v).replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  }
+  function readZipEntries(buf) {
+    var dv = new DataView(buf), entries = {}, p = 0;
+    while (p + 30 <= buf.byteLength && dv.getUint32(p, true) === 0x04034b50) {
+      var method = dv.getUint16(p + 8, true);
+      var compSize = dv.getUint32(p + 18, true);
+      var nameLen = dv.getUint16(p + 26, true);
+      var extraLen = dv.getUint16(p + 28, true);
+      var name = bytesToText(new Uint8Array(buf, p + 30, nameLen));
+      entries[name] = { method: method, data: new Uint8Array(buf, p + 30 + nameLen + extraLen, compSize) };
+      p += 30 + nameLen + extraLen + compSize;
+    }
+    return entries;
+  }
+  function entryToBytes(entry) {
+    if (entry.method === 0) return Promise.resolve(entry.data);
+    if (entry.method === 8 && typeof DecompressionStream === 'function') {
+      var ds = new DecompressionStream('deflate-raw');
+      var stream = new Blob([entry.data]).stream().pipeThrough(ds);
+      return new Response(stream).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    }
+    return Promise.reject(new Error('当前环境不支持解压该 xlsx，请使用本页模板导出的文件'));
+  }
+  function parseSharedStrings(xml) {
+    var out = [], re = /<si>([\s\S]*?)<\/si>/g, m;
+    while ((m = re.exec(xml))) {
+      var parts = [], tr = /<t[^>]*>([\s\S]*?)<\/t>/g, tm;
+      while ((tm = tr.exec(m[1]))) parts.push(xmlUnescape(tm[1]));
+      out.push(parts.join(''));
+    }
+    return out;
+  }
+  function cellIndex(ref) {
+    var n = 0;
+    for (var i = 0; i < ref.length; i++) n = n * 26 + (ref.charCodeAt(i) - 64);
+    return n - 1;
+  }
+  function parseSheetXml(xml, shared) {
+    var rows = [], rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g, rm;
+    while ((rm = rowRe.exec(xml))) {
+      var cells = [], cRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g, cm;
+      while ((cm = cRe.exec(rm[1]))) {
+        var attrs = cm[1], inner = cm[2];
+        var refM = /r="([A-Z]+)\d+"/.exec(attrs);
+        var idx = refM ? cellIndex(refM[1]) : cells.length;
+        var tM = /t="([^"]+)"/.exec(attrs);
+        var t = tM ? tM[1] : '';
+        var val = '';
+        if (t === 'inlineStr') {
+          var parts = [], tmRe = /<t[^>]*>([\s\S]*?)<\/t>/g, tm;
+          while ((tm = tmRe.exec(inner))) parts.push(xmlUnescape(tm[1]));
+          val = parts.join('');
+        } else {
+          var vM = /<v>([\s\S]*?)<\/v>/.exec(inner);
+          var raw = vM ? xmlUnescape(vM[1]) : '';
+          val = t === 's' ? (shared[Number(raw)] || '') : raw;
+        }
+        cells[idx] = val;
+      }
+      rows.push(cells);
+    }
+    return rows;
+  }
+  function parseCsvRows(text) {
+    var lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(function (l) { return l.trim(); });
+    return lines.map(function (line) {
+      var out = [], cur = '', quoted = false;
+      for (var i = 0; i < line.length; i++) {
+        var ch = line.charAt(i);
+        if (ch === '"') {
+          if (quoted && line.charAt(i + 1) === '"') { cur += '"'; i++; } else quoted = !quoted;
+        } else if (ch === ',' && !quoted) { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur.trim());
+      return out;
+    });
+  }
+  function parsePharmacyFile(file, cb) {
+    var reader = new FileReader();
+    reader.onerror = function () { cb(null, '文件读取失败'); };
+    reader.onload = function () {
+      var buf = reader.result;
+      if (/\.csv$/i.test(file.name || '')) {
+        try { cb(parseCsvRows(bytesToText(new Uint8Array(buf)))); }
+        catch (e) { cb(null, e.message); }
+        return;
+      }
+      try {
+        var entries = readZipEntries(buf);
+        var sheet = entries['xl/worksheets/sheet1.xml'];
+        if (!sheet) { cb(null, '未找到工作表 sheet1.xml'); return; }
+        Promise.all([
+          entryToBytes(sheet),
+          entries['xl/sharedStrings.xml'] ? entryToBytes(entries['xl/sharedStrings.xml']) : Promise.resolve(null)
+        ]).then(function (arr) {
+          try {
+            var shared = arr[1] ? parseSharedStrings(bytesToText(arr[1])) : [];
+            cb(parseSheetXml(bytesToText(arr[0]), shared));
+          } catch (e) { cb(null, e.message); }
+        }).catch(function (e) { cb(null, e.message); });
+      } catch (e) { cb(null, e.message); }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+  function rowsToPharmacies(rows, groupId) {
+    return rows.filter(function (r) {
+      return r && r.length && String(r[0] || '').trim() && String(r[0]).trim().toLowerCase() !== '药店id';
+    }).map(function (r, i) {
+      var type = String(r[4] || '').trim();
+      return {
+        groupId: groupId,
+        id: String(r[0]).trim(),
+        name: String(r[1] || '').trim() || ('药店' + (i + 1)),
+        address: String(r[2] || '').trim(),
+        city: String(r[3] || '').trim(),
+        type: PHARMACY_TYPES.indexOf(type) >= 0 ? type : PHARMACY_TYPES[i % PHARMACY_TYPES.length]
+      };
+    });
+  }
   function pharmacyRows(list) {
     return list.map(function (p) { return [p.id, p.name, p.address, p.city, p.type]; });
   }
@@ -2246,6 +2385,7 @@
         '<td>' + esc(p.id) + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.address) + '</td><td>' + esc(p.city) + '</td><td>' + esc(p.type) + '</td></tr>';
     }).join('') : '<tr class="group-empty"><td colspan="6">暂无匹配药店</td></tr>';
     $('viewTotal').textContent = total;
+    $('viewFooterTotal').textContent = total;
     renderViewPagination(pageCount);
     syncViewSelectAll();
   }
@@ -2263,6 +2403,8 @@
     $('editGroupCount').textContent = (g ? g.name.length : 0) + ' / 20';
     $('editFileName').textContent = '';
     $('editFileInput').value = '';
+    editParsedRows = null;
+    editUploaded = false;
     $('editDrawer').classList.add('open');
     $('editMask').classList.add('open');
   }
@@ -2422,18 +2564,39 @@
   });
   $('editUploadBtn').addEventListener('click', function () { $('editFileInput').click(); });
   $('editFileInput').addEventListener('change', function () {
-    $('editFileName').textContent = this.files && this.files[0] ? this.files[0].name : '';
+    var file = this.files && this.files[0];
+    $('editFileName').textContent = file ? file.name : '';
+    editParsedRows = null;
+    editUploaded = !!file;
+    if (!file) return;
+    parsePharmacyFile(file, function (rows, err) {
+      if (err) { editParsedRows = null; toast('文件解析失败：' + err); return; }
+      editParsedRows = rows;
+      toast('已读取 ' + rows.length + ' 行，保存后将清空原名单并覆盖');
+    });
   });
   $('editSaveBtn').addEventListener('click', function () {
     var name = $('editGroupName').value.trim();
     if (!name) { toast('请输入组别名称'); return; }
+    if (!editUploaded) { toast('请选择需要覆盖导入的名单文件'); return; }
+    if (!editParsedRows) { toast('名单文件尚未解析完成，请稍后重试'); return; }
+    var newList = rowsToPharmacies(editParsedRows, editGroupId);
+    if (!newList.length) { toast('未读取到有效药店数据，请检查文件内容'); return; }
+    if (newList.length > 10000) { toast('本次名单超过 10000 条，请拆分后上传'); return; }
     var g = findGroup(editGroupId);
     if (g) g.name = name;
+    for (var i = PHARMACY_POOL.length - 1; i >= 0; i--) {
+      if (PHARMACY_POOL[i].groupId === editGroupId) PHARMACY_POOL.splice(i, 1);
+    }
+    Array.prototype.push.apply(PHARMACY_POOL, newList);
+    if (g) g.count = newList.length;
+    editParsedRows = null;
+    editUploaded = false;
     closeEditDrawer();
     renderGroups();
     renderAppliedGroup('whitelist');
     renderAppliedGroup('blacklist');
-    toast('已保存组别修改');
+    toast('已清空原名单并导入 ' + newList.length + ' 条新数据，组别名称已更新');
   });
 
   document.addEventListener('keydown', function (e) {
