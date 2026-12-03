@@ -413,8 +413,11 @@
   .timeline-item .t-time { color: var(--text-sub); font-size: 12px; margin-bottom: 4px; }
   .timeline-item .t-body b { font-size: 13px; }
   .timeline-item .t-body p { margin: 5px 0 0; color: var(--text-sub); font-size: 12px; }
-  .confirm-modal { width: 460px; }
+  .confirm-mask { z-index: 140; }
+  .confirm-modal { z-index: 141; width: 460px; }
   .confirm-body { padding: 24px; font-size: 14px; color: var(--text); line-height: 1.8; white-space: pre-line; }
+  .btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .btn-danger:hover { background: #e83e3e; border-color: #e83e3e; color: #fff; }
   #toast {
     position: fixed; top: 68px; left: 50%; transform: translateX(-50%) translateY(-10px);
     background: #1f2329; color: #fff; padding: 9px 18px; border-radius: 4px;
@@ -499,7 +502,14 @@
       </div>
       <div data-page-node-id="no231jQnQvcQvaSAOX7U78" class="config-row">
         <div data-page-node-id="NZvrRXxafHEzsoOLj5NTFB" class="config-label">投放区域</div>
-        <div><button data-page-node-id="iLsARAHIfPpWgmsZpWe8rN" class="link-button" id="openDrawerBtn">选择区域</button><div data-page-node-id="b0IaIw6XWFsOn56CsIRAnF" class="config-hint">选填项，可配置能够参与本返利任务的区域。</div></div>
+        <div>
+          <div class="config-inline">
+            <button data-page-node-id="iLsARAHIfPpWgmsZpWe8rN" class="link-button" id="openDrawerBtn">选择区域</button>
+            <span class="group-selected" id="regionSelected" hidden>已选择 <b id="regionSelectedCount">0</b> 个区域</span>
+            <button class="btn-text" id="regionClear" hidden>清空</button>
+          </div>
+          <div data-page-node-id="b0IaIw6XWFsOn56CsIRAnF" class="config-hint">选填项，可配置能够参与本返利任务的区域。</div>
+        </div>
       </div>
     </section>
   </main>
@@ -721,6 +731,20 @@
     </div>
   </div>
 </aside>
+
+<!-- 二次确认弹窗（保存修改 / 删除组别） -->
+<div class="mask confirm-mask" id="confirmMask"></div>
+<div class="modal confirm-modal" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="modal-header">
+    <h3 id="confirmTitle"></h3>
+    <button class="close-x" id="confirmCloseBtn" aria-label="关闭弹窗">×</button>
+  </div>
+  <div class="confirm-body" id="confirmBody"></div>
+  <div class="modal-footer">
+    <button class="btn" id="confirmCancelBtn">取消</button>
+    <button class="btn btn-primary" id="confirmOkBtn">确认</button>
+  </div>
+</div>
 
 <div data-page-node-id="Xo6OfOvlc1j91whrfCr4X7" id="toast" role="status"></div>
 
@@ -959,6 +983,12 @@
     }
     $('multiSelectedCount').textContent = '已选 ' + items.length + ' 个地区';
   }
+  function renderRegionApplied() {
+    var n = committed.size;
+    $('regionSelected').hidden = n === 0;
+    $('regionClear').hidden = n === 0;
+    $('regionSelectedCount').textContent = n;
+  }
 
   /* ---------------- 事件 ---------------- */
   $('regionMulti').addEventListener('change', function (e) {
@@ -1013,7 +1043,15 @@
   $('multiSaveBtn').addEventListener('click', function () {
     committed = new Set(canonicalSelected());
     closeDrawer();
+    renderRegionApplied();
     toast('已保存所选投放区域（' + committed.size + ' 个地区）');
+  });
+  $('regionClear').addEventListener('click', function () {
+    committed = new Set();
+    multiSelected = new Set();
+    renderRegionApplied();
+    renderMulti();
+    toast('已清空投放区域');
   });
 
   /* ---------------- 客户白 / 黑名单组别抽屉（demo2） ---------------- */
@@ -2024,6 +2062,8 @@
   var groupApplied = { whitelist: null, blacklist: null };
   var groupDraft = null;
   var nextGroupId = 2230;
+  var GROUP_TASK_COUNT = { '2229': 3, '2228': 5, '2227': 2, '2226': 7, '2225': 4, '2224': 6 };
+  function taskCountOf(id) { return GROUP_TASK_COUNT[id] || 0; }
   var viewGroupId = null;
   var viewPage = 1;
   var viewPageSize = 10;
@@ -2083,6 +2123,7 @@
           '<button class="btn-text" data-op="查看">查看</button>' +
           '<button class="btn-text" data-op="编辑">编辑</button>' +
           '<button class="btn-text" data-op="导出">导出</button>' +
+          '<button class="btn-text danger" data-op="删除">删除</button>' +
         '</div></td></tr>';
     }).join('') : '<tr class="group-empty"><td colspan="6">暂无匹配组别</td></tr>';
     $('groupTotal').textContent = rows.length;
@@ -2413,6 +2454,24 @@
     $('editMask').classList.remove('open');
   }
 
+  /* ---------------- 二次确认弹窗 ---------------- */
+  var confirmCallback = null;
+  function showConfirm(opt) {
+    confirmCallback = opt.onConfirm || null;
+    $('confirmTitle').textContent = opt.title || '请确认';
+    $('confirmBody').textContent = opt.body || '';
+    $('confirmCancelBtn').textContent = opt.cancelText || '取消';
+    $('confirmOkBtn').textContent = opt.okText || '确认';
+    $('confirmOkBtn').className = 'btn ' + (opt.danger ? 'btn-danger' : 'btn-primary');
+    $('confirmModal').classList.add('open');
+    $('confirmMask').classList.add('open');
+  }
+  function closeConfirm() {
+    $('confirmModal').classList.remove('open');
+    $('confirmMask').classList.remove('open');
+    confirmCallback = null;
+  }
+
   /* ---------------- 事件绑定 ---------------- */
   $('openWhitelistBtn').addEventListener('click', function () { openGroupDrawer('whitelist'); });
   $('openBlacklistBtn').addEventListener('click', function () { openGroupDrawer('blacklist'); });
@@ -2476,6 +2535,28 @@
         var g = findGroup(id);
         downloadXlsx('药店名单_' + (g ? g.name : id) + '.xlsx', ['药店ID', '药店名称', '药店地址', '城市', '药店类型'], pharmacyRows(pharmaciesOf(id)));
         toast('已导出组别「' + (g ? g.name : id) + '」的药店名单');
+      }
+      else if (kind === '删除') {
+        var dg = findGroup(id);
+        var dname = dg ? dg.name : id;
+        var listType = groupType === 'blacklist' ? '黑名单' : '白名单';
+        showConfirm({
+          title: '确认删除组别「' + dname + '」？',
+          body: '删除后，所有绑定该组别的返利任务将不再受该组别' + listType + '限制。\n删除操作不可撤销，请谨慎操作。',
+          okText: '仍然删除',
+          cancelText: '取消删除',
+          danger: true,
+          onConfirm: function () {
+            GROUP_DATA = GROUP_DATA.filter(function (x) { return x.id !== id; });
+            PHARMACY_POOL = PHARMACY_POOL.filter(function (p) { return p.groupId !== id; });
+            if (groupDraft === id) groupDraft = null;
+            ['whitelist', 'blacklist'].forEach(function (t) {
+              if (groupApplied[t] === id) { groupApplied[t] = null; renderAppliedGroup(t); }
+            });
+            renderGroups();
+            toast('已删除组别「' + dname + '」');
+          }
+        });
       }
       return;
     }
@@ -2584,23 +2665,42 @@
     if (!newList.length) { toast('未读取到有效药店数据，请检查文件内容'); return; }
     if (newList.length > 10000) { toast('本次名单超过 10000 条，请拆分后上传'); return; }
     var g = findGroup(editGroupId);
-    if (g) g.name = name;
-    for (var i = PHARMACY_POOL.length - 1; i >= 0; i--) {
-      if (PHARMACY_POOL[i].groupId === editGroupId) PHARMACY_POOL.splice(i, 1);
-    }
-    Array.prototype.push.apply(PHARMACY_POOL, newList);
-    if (g) g.count = newList.length;
-    editParsedRows = null;
-    editUploaded = false;
-    closeEditDrawer();
-    renderGroups();
-    renderAppliedGroup('whitelist');
-    renderAppliedGroup('blacklist');
-    toast('已清空原名单并导入 ' + newList.length + ' 条新数据，组别名称已更新');
+    showConfirm({
+      title: '确认修改组别「' + (g ? g.name : '') + '」？',
+      body: '确认修改后，该组别全部历史数据将被本次上传文件覆盖，并同步更新所有已绑定该组别的积分返利任务（当前共 ' + taskCountOf(editGroupId) + ' 个任务）。\n本次修改不可撤销，请确认无误后继续。',
+      okText: '确认修改',
+      cancelText: '取消',
+      danger: false,
+      onConfirm: function () {
+        if (g) g.name = name;
+        for (var i = PHARMACY_POOL.length - 1; i >= 0; i--) {
+          if (PHARMACY_POOL[i].groupId === editGroupId) PHARMACY_POOL.splice(i, 1);
+        }
+        Array.prototype.push.apply(PHARMACY_POOL, newList);
+        if (g) g.count = newList.length;
+        editParsedRows = null;
+        editUploaded = false;
+        closeEditDrawer();
+        renderGroups();
+        renderAppliedGroup('whitelist');
+        renderAppliedGroup('blacklist');
+        toast('已清空原名单并导入 ' + newList.length + ' 条新数据，组别名称已更新');
+      }
+    });
+  });
+
+  $('confirmCancelBtn').addEventListener('click', closeConfirm);
+  $('confirmCloseBtn').addEventListener('click', closeConfirm);
+  $('confirmMask').addEventListener('click', closeConfirm);
+  $('confirmOkBtn').addEventListener('click', function () {
+    var cb = confirmCallback;
+    closeConfirm();
+    if (cb) cb();
   });
 
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
+    if ($('confirmModal').classList.contains('open')) { closeConfirm(); return; }
     if ($('editDrawer').classList.contains('open')) closeEditDrawer();
     else if ($('viewDrawer').classList.contains('open')) closeViewDrawer();
     else if ($('groupDrawer').classList.contains('open')) closeGroupDrawer();
@@ -2608,6 +2708,7 @@
 
   /* ---------------- 初始化 ---------------- */
   renderMulti();
+  renderRegionApplied();
 })();
 </script>
 
