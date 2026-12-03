@@ -659,8 +659,8 @@
     </div>
     <div class="group-table-area">
       <table class="group-table">
-        <colgroup><col style="width:44px"><col style="width:15%"><col style="width:26%"><col style="width:40%"><col style="width:14%"></colgroup>
-        <thead><tr><th><input type="checkbox" id="viewSelectAll" class="view-row-cb" aria-label="全选当前筛选药店"></th><th>药店ID</th><th>药店名称</th><th>药店地址</th><th>城市</th></tr></thead>
+        <colgroup><col style="width:44px"><col style="width:14%"><col style="width:22%"><col style="width:35%"><col style="width:13%"><col style="width:16%"></colgroup>
+        <thead><tr><th><input type="checkbox" id="viewSelectAll" class="view-row-cb" aria-label="全选当前筛选药店"></th><th>药店ID</th><th>药店名称</th><th>药店地址</th><th>城市</th><th>药店类型</th></tr></thead>
         <tbody id="viewTableBody"></tbody>
       </table>
     </div>
@@ -2182,7 +2182,7 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
   function pharmacyRows(list) {
-    return list.map(function (p) { return [p.id, p.name, p.address, p.city]; });
+    return list.map(function (p) { return [p.id, p.name, p.address, p.city, p.type]; });
   }
 
   /* ---------------- 查看药店名单抽屉 ---------------- */
@@ -2240,8 +2240,8 @@
     $('viewTableBody').innerHTML = pageRows.length ? pageRows.map(function (p) {
       return '<tr data-id="' + esc(p.id) + '">' +
         '<td><input type="checkbox" class="view-row-cb" aria-label="选择药店 ' + esc(p.id) + '"' + (viewSelected.has(p.id) ? ' checked' : '') + '></td>' +
-        '<td>' + esc(p.id) + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.address) + '</td><td>' + esc(p.city) + '</td></tr>';
-    }).join('') : '<tr class="group-empty"><td colspan="5">暂无匹配药店</td></tr>';
+        '<td>' + esc(p.id) + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.address) + '</td><td>' + esc(p.city) + '</td><td>' + esc(p.type) + '</td></tr>';
+    }).join('') : '<tr class="group-empty"><td colspan="6">暂无匹配药店</td></tr>';
     $('viewTotal').textContent = total;
     renderViewPagination(pageCount);
     syncViewSelectAll();
@@ -2307,10 +2307,10 @@
     toast('演示环境：已创建组别「' + name + '」');
   });
   $('templateLink').addEventListener('click', function () {
-    downloadXlsx('药店名单导入模板.xlsx', ['药店ID', '药店名称', '药店地址', '城市'], []);
+    downloadXlsx('药店名单导入模板.xlsx', ['药店ID', '药店名称', '药店地址', '城市', '药店类型'], []);
   });
   $('editTemplateLink').addEventListener('click', function () {
-    downloadXlsx('药店名单导入模板.xlsx', ['药店ID', '药店名称', '药店地址', '城市'], []);
+    downloadXlsx('药店名单导入模板.xlsx', ['药店ID', '药店名称', '药店地址', '城市', '药店类型'], []);
   });
   $('groupTableBody').addEventListener('change', function (e) {
     if (e.target.classList.contains('group-radio')) {
@@ -2329,7 +2329,7 @@
       else if (kind === '编辑') openEditDrawer(id);
       else if (kind === '导出') {
         var g = findGroup(id);
-        downloadXlsx('药店名单_' + (g ? g.name : id) + '.xlsx', ['药店ID', '药店名称', '药店地址', '城市'], pharmacyRows(pharmaciesOf(id)));
+        downloadXlsx('药店名单_' + (g ? g.name : id) + '.xlsx', ['药店ID', '药店名称', '药店地址', '城市', '药店类型'], pharmacyRows(pharmaciesOf(id)));
         toast('已导出组别「' + (g ? g.name : id) + '」的药店名单');
       }
       return;
@@ -2407,7 +2407,7 @@
     if (!selectedRows.length) { toast('请先勾选需要导出的药店'); return; }
     var g = findGroup(viewGroupId);
     downloadXlsx('药店名单_' + (g ? g.name : viewGroupId) + '_勾选导出.xlsx',
-      ['药店ID', '药店名称', '药店地址', '城市'], pharmacyRows(selectedRows));
+      ['药店ID', '药店名称', '药店地址', '城市', '药店类型'], pharmacyRows(selectedRows));
     toast('已导出选中的药店（' + selectedRows.length + ' 条）');
   });
 
